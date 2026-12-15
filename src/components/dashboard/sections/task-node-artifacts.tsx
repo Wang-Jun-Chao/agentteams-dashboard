@@ -119,7 +119,8 @@ function TaskFilePreview({ file, task, expanded, onExpand }: {
   </section>;
 }
 
-export function TaskNodeArtifacts({ task, nodes, scope, onScope }: {
+export function TaskNodeArtifacts({ task, nodes, scope, onScope, compact = false }: {
+  compact?: boolean;
   task: BoardTask;
   nodes: BoardTask[];
   scope: string | null;
@@ -155,7 +156,7 @@ export function TaskNodeArtifacts({ task, nodes, scope, onScope }: {
   const expanded = !!selected && expandedFileKey === selected.key;
   const isLoading = queries.some(query => query.isPending);
   const failed = queries.filter(query => query.isError);
-  return <div className={`grid min-w-0 items-stretch gap-3 ${expanded ? '' : 'lg:grid-cols-[minmax(0,2fr)_minmax(0,3.2fr)]'}`}>
+  return <div className={`grid min-w-0 grid-cols-1 items-stretch gap-3 ${expanded || compact ? '' : 'lg:grid-cols-[minmax(0,2fr)_minmax(0,3.2fr)]'}`}>
     <section aria-label="节点产物" hidden={expanded} className="min-w-0 rounded-xl border border-border/70 bg-card p-3 sm:p-4">
       <h2 className="mb-3 text-sm font-semibold">节点产物</h2>
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -169,17 +170,22 @@ export function TaskNodeArtifacts({ task, nodes, scope, onScope }: {
       {isLoading && <p role="status" className="py-2 text-sm text-muted-foreground">正在加载产物…</p>}
       {!!failed.length && <p role="alert" className="py-2 text-sm text-muted-foreground">产物暂时无法读取。<Button size="sm" variant="ghost" onClick={() => failed.forEach(query => void query.refetch())}>重试</Button></p>}
       {!isLoading && !files.length && !failed.length && <p className="py-2 text-sm text-muted-foreground">暂无产物</p>}
-      <ul className="max-h-72 overflow-auto">
-        {files.map(entry => <li key={entry.key} className="border-b border-border/60 last:border-0">
+      <ul className={compact ? 'max-h-96 overflow-auto' : 'max-h-72 overflow-auto'}>
+        {files.map(entry => <li key={entry.key} className="flex items-center border-b border-border/60 last:border-0">
           <button type="button" aria-pressed={entry.key === selected?.key} title={entry.file.name}
-            className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm leading-5 hover:bg-muted focus-visible:outline-ring aria-pressed:bg-[#d8ee75]/35 dark:aria-pressed:bg-[#d8ee75]/15"
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm leading-5 hover:bg-muted focus-visible:outline-ring aria-pressed:bg-[#d8ee75]/35 dark:aria-pressed:bg-[#d8ee75]/15"
             onClick={() => setSelectedFileKey(entry.key)}>
             {entry.file.sensitive
               ? <AlertTriangle aria-label="可能含有敏感信息" className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
               : <FileText aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}
             <span className="min-w-0 flex-1 truncate">{entry.file.name}</span>
-            {scope === null && <span className="max-w-24 truncate text-xs text-muted-foreground">{entry.task.title}</span>}
+            {!compact && scope === null && <span className="max-w-24 truncate text-xs text-muted-foreground">{entry.task.title}</span>}
           </button>
+          {compact && entry.file.artifactId && !entry.file.sensitive && <Button asChild size="icon" variant="ghost" className="size-8 shrink-0">
+            <a href={fileUrl(entry.task, entry.file)} download={entry.file.name} aria-label={`下载 ${entry.file.name}`}>
+              <Download aria-hidden="true" className="size-4" />
+            </a>
+          </Button>}
         </li>)}
       </ul>
     </section>

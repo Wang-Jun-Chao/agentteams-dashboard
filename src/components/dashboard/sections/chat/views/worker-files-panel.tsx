@@ -1,6 +1,9 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { mergeMainTaskIndex, useTaskIndex } from '@/hooks/use-projects';
+import { TaskNodeArtifacts } from '../../task-node-artifacts';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -91,17 +94,46 @@ export function FilesBrowserPanel({ scope, readOnly = false, compact = false }: 
   const dirs = safeObjects.filter((o) => o.isPrefix);
   const files = safeObjects.filter((o) => !o.isPrefix);
 
+  // A task directory holds content-addressed blobs. The Controller catalogs
+  // the original filenames separately for the main task and each execution.
+  // Use the server-resolved room binding, never the optional taskId hint.
+  // A room already starts inside its task; a team starts at shared/.
+  const storageRoot = collaboration.data?.root ?? '';
+  const taskPath = 'room' in scope && !currentPrefix ? storageRoot
+    : team && /^teams\/[^/]+\/shared\/$/.test(storageRoot) ? storageRoot + currentPrefix : '';
+  const directory = /^(?:teams\/([^/]+)\/)?shared\/tasks\/([^/]+)\/$/.exec(taskPath);
+  const storageTeam = directory?.[1];
+  const taskId = directory?.[2];
+  const queryClient = useQueryClient();
+  const index = useTaskIndex({ enabled: !!taskId, refetchInterval: false });
+  const nodes = taskId ? mergeMainTaskIndex([], (index.data?.tasks ?? []).filter(node =>
+    (node.team_id || undefined) === storageTeam && (node.task_id === taskId || node.main_task_id === taskId),
+  )) : [];
+  const task = nodes.find(node => node.runId === taskId);
+  const [showStorage, setShowStorage] = useState(false);
+  const [nodeScope, setNodeScope] = useState<string | null>(null);
+
   const handleRefresh = async () => {
-    await refetch();
+    await Promise.all([
+      refetch(),
+      ...(taskId ? [
+        index.refetch(),
+        queryClient.invalidateQueries({ queryKey: ['task-node-files'], type: 'active' }),
+      ] : []),
+    ]);
     setLastSyncTime(new Date());
   };
 
   const navigateInto = (prefixKey: string) => {
+    setShowStorage(false);
+    setNodeScope(null);
     setCurrentPrefix(computeNextPrefix(currentPrefix, prefixKey));
     setSelectedKey(null);
   };
 
   const navigateUp = () => {
+    setShowStorage(false);
+    setNodeScope(null);
     const trimmed = currentPrefix.endsWith('/') ? currentPrefix.slice(0, -1) : currentPrefix;
     const parts = trimmed.split('/');
     parts.pop();
@@ -184,6 +216,19 @@ export function FilesBrowserPanel({ scope, readOnly = false, compact = false }: 
         </div>
       </div>
 
+      {task && (
+        <div role="group" aria-label="任务文件视图" className="flex items-center gap-1">
+          <Button size="sm" variant={showStorage ? 'ghost' : 'secondary'} aria-pressed={!showStorage} onClick={() => setShowStorage(false)}>任务产物</Button>
+          <Button size="sm" variant={showStorage ? 'secondary' : 'ghost'} aria-pressed={showStorage} onClick={() => setShowStorage(true)}>存储目录</Button>
+          {!compact && !('room' in scope) && <span className="ml-2 truncate text-sm text-muted-foreground">{task.title}</span>}
+        </div>
+      )}
+      {task && !showStorage ? (
+        <div className="min-h-0 flex-1 overflow-auto">
+          <TaskNodeArtifacts key={task.runId} task={task} nodes={nodes} compact={compact || 'room' in scope}
+            scope={nodes.some(node => node.runId === nodeScope) ? nodeScope : null} onScope={setNodeScope} />
+        </div>
+      ) : (
       <div className="flex-1 min-h-0 flex flex-col gap-3">
         {/* File list */}
         <Card className={`flex min-h-0 flex-col ${compact ? 'gap-0 rounded-none border-0 py-0 shadow-none' : ''}`} style={{ flex: compact && !selectedKey ? '1 1 0' : `0 0 ${selectedKey && isSlideDocument(selectedKey) ? '25%' : '45%'}` }}>
@@ -309,6 +354,7 @@ export function FilesBrowserPanel({ scope, readOnly = false, compact = false }: 
           </CardContent>
         </Card>}
       </div>
+      )}
     </div>
   );
 }

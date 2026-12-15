@@ -68,9 +68,43 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('FilesSection 布局与焦点', () => {
+  it('团队任务目录按原名显示本团队的节点产物，可下载指定版本并切回存储目录', async () => {
+    vi.spyOn(collaborationFiles, 'listCollaborationFiles').mockImplementation(async (_, prefix = '') => ({
+      root: 'teams/旅行团队/shared/',
+      objects: prefix === 'tasks/main/' ? [{ key: prefix + 'meta.json', size: 50 }] :
+        [{ key: prefix ? 'tasks/main/' : 'tasks/', isPrefix: true, size: 0 }],
+    }));
+    const fetch = vi.fn(async (input: string) => {
+      const url = new URL(input, 'http://localhost');
+      if (url.pathname.endsWith('/tasks/')) return Response.json({ tasks: [
+        { task_id: 'main', main_task_id: 'main', team_id: '旅行团队' },
+        { task_id: 'exec-a', main_task_id: 'main', team_id: '旅行团队' },
+        { task_id: 'exec-b', main_task_id: 'main', team_id: 'other' },
+        { task_id: 'exec-c', main_task_id: 'unrelated', team_id: '旅行团队' },
+      ] });
+      if (url.searchParams.has('view')) return Response.json({ text: 'hello' });
+      return Response.json({ files: url.pathname.includes('/exec-a/')
+        ? [{ name: 'app.js', kind: 'output', artifactId: 'abc', version: 'v1' }]
+        : [{ name: 'result.md', kind: 'output', version: 'v2' }] });
+    });
+    vi.stubGlobal('fetch', fetch);
+    renderSection();
+    fireEvent.click(await screen.findByRole('button', { name: '团队文件' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'tasks/' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'main/' }));
+    fireEvent.click(await screen.findByRole('button', { name: /app\.js/ }));
+    expect(screen.getByText('2 个文件')).toBeVisible();
+    const link = within(screen.getByRole('region', { name: '文件预览' })).getByRole('link', { name: '下载' });
+    expect(link).toHaveAttribute('download', 'app.js');
+    expect(link.getAttribute('href')).toContain('/tasks/exec-a/files/?team=' + encodeURIComponent('旅行团队') + '&artifactId=abc&version=v1');
+    expect(fetch.mock.calls.some(([url]) => /exec-[bc]/.test(url))).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: '存储目录' }));
+    expect(await screen.findByRole('button', { name: /meta\.json/ })).toBeVisible();
+  });
   it('空目录只显示一个空态，不保留重复的详情占位', async () => {
     vi.mocked(humanFilesApi.listDirectory).mockResolvedValue({ path: '', entries: [] });
     renderSection();
