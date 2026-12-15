@@ -1,6 +1,7 @@
 // POST /api/auth/login — dual-track login (embedded/default mode):
 //   1. Console admin account (Higress Console /session/login) — the Console
-//      admin has no Human CR; success returns a level-3 'sa' session.
+//      admin normally uses a server SA. DASHBOARD_CONSOLE_REQUIRE_MATRIX=1
+//      instead binds the matching L1 Human's own token to the session.
 //   2. Matrix Human account — Matrix password login → own token →
 //      GET /api/v1/me (modern Controllers, #214 own-token semantics). On a
 //      pre-1.4 Controller without /me (404/405) the legacy fallback runs:
@@ -79,8 +80,8 @@ type MeResult =
  * pre-1.4 legacy fallback); a network failure walks the remaining candidates
  * and throws only when none of them can answer.
  */
-async function fetchCurrentHuman(request: NextRequest, token: string): Promise<MeResult> {
-  for (const base of controllerProbeTargets(request)) {
+async function fetchCurrentHuman(targets: string[], token: string): Promise<MeResult> {
+  for (const base of targets) {
     try {
       const res = await fetch(`${base}/api/v1/me`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -170,6 +171,7 @@ async function probeLegacyOwnToken(request: NextRequest, token: string): Promise
 
 type MatrixLoginResult =
   | { kind: 'ok'; data: Record<string, unknown> }
+  | { kind: 'limited'; retryAfter: number }
   | { kind: 'invalid'; detail: string } // 401/403 only — the credentials are wrong
   | { kind: 'unavailable'; detail: string }; // timeout / network / 429 / 5xx
 
@@ -230,7 +232,12 @@ async function matrixLoginAttempt(
       console.warn(`[auth/login] matrix attempt ${attempt} ${host} HTTP ${res.status} (${elapsed}ms) -> invalid`);
       return { kind: 'invalid', detail: `HTTP ${res.status}` };
     }
-    // 429 / 5xx (and anything else non-2xx): the homeserver is reachable but
+    if (res.status === 429) {
+      const body = await res.json().catch(() => null);
+      const seconds = Number(res.headers.get('retry-after')) || Number(body?.retry_after_ms) / 1000;
+      return { kind: 'limited', retryAfter: Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 60 };
+    }
+    // 5xx (and anything else non-2xx): the homeserver is reachable but
     // cannot answer right now — transient, never a credential verdict.
     console.warn(`[auth/login] matrix attempt ${attempt} ${host} HTTP ${res.status} (${elapsed}ms) -> transient`);
     return { kind: 'unavailable', detail: `HTTP ${res.status}` };
@@ -243,7 +250,7 @@ async function matrixLoginAttempt(
 
 /**
  * Attempt Matrix login with the given credentials.
- * Only 401/403 mean "wrong credentials". Timeouts, network errors, 429 and
+ * Only 401/403 mean "wrong credentials". Timeouts, network errors and
  * 5xx are transient: retried once, and reported as 503 by the caller so a
  * temporarily unavailable homeserver is never presented as a bad password.
  */
@@ -261,6 +268,13 @@ async function tryMatrixLogin(username: string, password: string): Promise<Matri
   if (first.kind !== 'unavailable') return first;
   await sleep(LOGIN_RETRY_DELAY_MS);
   return matrixLoginAttempt(username, password, homeserver, 2);
+}
+
+function rateLimitResponse(seconds: number) {
+  return NextResponse.json(
+    { success: false, error: `Matrix 登录次数过多，请在 ${seconds} 秒后重试`, retryable: true },
+    { status: 429, headers: { 'Retry-After': String(seconds) } },
+  );
 }
 
 export async function POST(request: NextRequest) {
@@ -298,6 +312,7 @@ export async function POST(request: NextRequest) {
     // failure must never block a Matrix account), then the Matrix Human
     // track with the pre-1.4 Controller fallback.
     const consoleResult = await attemptConsoleLogin(request, username, password, { allowMatrix: true });
+    if (consoleResult.kind === 'blocked') return consoleResult.response;
     if (consoleResult.kind === 'session') {
       console.warn('[auth/login] final branch: console-session');
       return consoleResult.response;
@@ -345,6 +360,7 @@ export async function POST(request: NextRequest) {
 
 type ConsoleAttempt =
   | { kind: 'session'; response: NextResponse }
+  | { kind: 'blocked'; response: NextResponse }
   | { kind: 'misconfigured'; response: NextResponse }
   | { kind: 'transient'; response: NextResponse }
   | { kind: 'failed' };
@@ -483,16 +499,41 @@ async function attemptConsoleLogin(
   }
   const consoleRes = consoleCall.response;
 
-  // Identity = the Console username itself. The Console admin account and the
-  // Human CRs are different accounts (the Console admin may have no CR):
-  // no CR lookup here.
+  // External Console-only deployments never attempt Matrix login. For a
+  // deployment without an SA, a Console cookie alone cannot authorize API calls.
+  const matrixAttempt = opts.allowMatrix ? await tryMatrixLogin(username, password) : null;
+  const matrix = matrixAttempt?.kind === 'ok' ? matrixAttempt.data : null;
+  let credential: { kind: 'sa' } | { kind: 'matrix'; token: string } = { kind: 'sa' };
+  let consoleCookie: string | undefined;
+  if (opts.allowMatrix && process.env.DASHBOARD_CONSOLE_REQUIRE_MATRIX === '1') {
+    if (matrixAttempt?.kind === 'limited') {
+      return { kind: 'blocked', response: rateLimitResponse(matrixAttempt.retryAfter) };
+    }
+    if (typeof matrix?.accessToken !== 'string' || !matrix.accessToken) {
+      const unavailable = matrixAttempt?.kind === 'unavailable';
+      return { kind: 'blocked', response: NextResponse.json({
+        success: false, retryable: unavailable,
+        error: unavailable ? 'Matrix 暂时不可用，请稍后重试' : '请确认 Console 和 Matrix 管理员的账号与密码一致',
+      }, { status: unavailable ? 503 : 401 }) };
+    }
+    // Use only configured backends, never a login query parameter, for this check.
+    const identity = await fetchCurrentHuman(orderedCandidates('controller'), matrix.accessToken);
+    if (identity.kind !== 'human' || identity.human.name !== username || identity.human.permissionLevel !== 1) {
+      return { kind: 'blocked', response: NextResponse.json(
+        { success: false, error: 'Controller 未确认该账号的 L1 管理员身份' }, { status: 403 },
+      ) };
+    }
+    credential = { kind: 'matrix', token: matrix.accessToken };
+    consoleCookie = collectSetCookieHeader(consoleRes.headers);
+  }
   let cookieValue: string;
   try {
     ({ cookieValue } = createSession({
       user: username,
       crLevel: 1,
       teams: [],
-      credential: { kind: 'sa' },
+      credential,
+      consoleCookie,
     }));
   } catch (err) {
     return {
@@ -503,13 +544,6 @@ async function attemptConsoleLogin(
       ),
     };
   }
-
-  // Chat convenience: L1's own Matrix token (client-side, chat only).
-  // External mode must not return an internal homeserver URL or Matrix access
-  // token to the remote client (upstream #76). A transient Matrix failure here
-  // is not fatal — the Console session is already established.
-  const matrixAttempt = opts.allowMatrix ? await tryMatrixLogin(username, password) : null;
-  const matrix = matrixAttempt?.kind === 'ok' ? matrixAttempt.data : null;
 
   const responseHeaders = new Headers();
   responseHeaders.set('content-type', 'application/json');
@@ -658,6 +692,7 @@ async function attemptMatrixLogin(
   admin: AdminCredentials,
 ): Promise<MatrixAttempt> {
   const matrix = await tryMatrixLogin(username, password);
+  if (matrix.kind === 'limited') return { kind: 'unavailable', response: rateLimitResponse(matrix.retryAfter) };
   if (matrix.kind === 'invalid') {
     return {
       kind: 'invalid',
@@ -716,7 +751,7 @@ async function attemptMatrixLogin(
 
   let me: MeResult;
   try {
-    me = await fetchCurrentHuman(request, token);
+    me = await fetchCurrentHuman(controllerProbeTargets(request), token);
   } catch (error) {
     console.error('[auth/login] identity lookup failed:', error);
     return {

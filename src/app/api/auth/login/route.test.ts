@@ -176,6 +176,40 @@ describe('Human login through Controller', () => {
 
   // ── Embedded dual track: Console first, then Matrix ──────────────────
 
+  it('binds the verified Matrix admin credential to a Console session without a service account', async () => {
+    vi.stubEnv('DASHBOARD_CONSOLE_REQUIRE_MATRIX', '1');
+    vi.stubEnv('AGENTTEAMS_CONTROLLER_URL', 'http://controller.test:8090');
+    consoleAdminVerification();
+    installFetch({ matrixUserId: '@admin:matrix.local', me: { status: 200, body: { name: 'admin', permissionLevel: 1 } } });
+    const res = await POST(request(ADMIN_CONS));
+    expect(res.status).toBe(200);
+    expect(sessionFrom(res)?.credential).toEqual({ kind: 'matrix', token: 'own-matrix-token' });
+    expect(sessionFrom(res)?.consoleCookie).toBe(ADMIN_CONSOLE_COOKIE);
+    expect(res.headers.get('set-cookie')).not.toContain('own-matrix-token');
+  });
+
+  it('does not issue a partial session or retry immediately while Matrix is rate limited', async () => {
+    vi.stubEnv('DASHBOARD_CONSOLE_REQUIRE_MATRIX', '1');
+    consoleOk();
+    const fetchMock = vi.fn(async () => Response.json({ retry_after_ms: 18250 }, { status: 429 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const res = await POST(request(ADMIN_CONS));
+    expect(res.status).toBe(429);
+    expect(res.headers.get('retry-after')).toBe('19');
+    expect(res.headers.get('set-cookie')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not grant Console privileges to a non-admin Matrix identity', async () => {
+    vi.stubEnv('DASHBOARD_CONSOLE_REQUIRE_MATRIX', '1');
+    vi.stubEnv('AGENTTEAMS_CONTROLLER_URL', 'http://controller.test:8090');
+    consoleOk();
+    installFetch({ me: { status: 200, body: { name: 'admin', permissionLevel: 2 } } });
+    const res = await POST(request(ADMIN_CONS));
+    expect(res.status).toBe(403);
+    expect(res.headers.get('set-cookie')).toBeNull();
+  });
+
   it('logs the Console admin in without running the Matrix identity track', async () => {
     consoleOk();
     const fetchMock = installFetch();

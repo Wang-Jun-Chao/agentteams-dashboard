@@ -86,6 +86,16 @@ describe('GET /api/auth/session (M19 dashboard session)', () => {
     expect(data.higressSession).toBe(true);
   });
 
+  it('retains the verified Console binding of a Matrix-backed admin session', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ name: 'admin', permissionLevel: 1 })));
+    vi.mocked(validateHigressCookieString).mockResolvedValueOnce({ valid: true, user: { name: 'admin', level: 3 } });
+    const { cookieValue } = createSession({
+      user: 'admin', crLevel: 1, credential: { kind: 'matrix', token: 'user-token' }, consoleCookie: '_hi_sess=test',
+    });
+    const data = await (await GET(requestWith(`${SESSION_COOKIE_NAME}=${cookieValue}`))).json();
+    expect(data).toEqual({ authenticated: true, username: 'admin', level: 3, mode: 'higress', higressSession: true });
+  });
+
   it('reports higressSession true for a server-bound Console session (L1 + admin verification)', async () => {
     vi.mocked(validateHigressSession).mockResolvedValueOnce({ valid: false, user: null });
     vi.mocked(validateHigressCookieString).mockResolvedValueOnce({

@@ -69,7 +69,9 @@ export async function GET(request: NextRequest) {
       session.crLevel = human.permissionLevel;
       session.teams = human.accessibleTeams ?? [];
       session.user = human.name;
-      return NextResponse.json({ authenticated: true, username: session.user, level: session.level, mode: 'matrix', higressSession: false });
+      if (session.level !== 3 || !session.consoleCookie) {
+        return NextResponse.json({ authenticated: true, username: session.user, level: session.level, mode: 'matrix', higressSession: false });
+      }
     } catch {
       return NextResponse.json({ error: 'Controller identity lookup failed' }, { status: 503 });
     }
@@ -96,7 +98,7 @@ export async function GET(request: NextRequest) {
     authenticated: true,
     username: session.user,
     level: session.level,
-    mode: session.credential.kind === 'sa' ? 'higress' : 'matrix',
+    mode: session.credential.kind === 'sa' || session.consoleCookie ? 'higress' : 'matrix',
     higressSession,
   }, { status: 200 });
 }
