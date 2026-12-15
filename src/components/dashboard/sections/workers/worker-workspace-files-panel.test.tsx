@@ -3,17 +3,28 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { WorkerWorkspaceFilesPanel } from './worker-workspace-files-panel';
 
+const deployment = vi.hoisted(() => ({ mode: 'embedded', isLoading: false }));
+vi.mock('@/hooks/use-deployment-mode', () => ({ useDeploymentMode: () => deployment }));
+
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 }
 
 afterEach(() => {
+  deployment.mode = 'embedded';
   cleanup();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
 
 describe('WorkerWorkspaceFilesPanel', () => {
+  it('skips Docker file requests in Kubernetes mode', () => {
+    deployment.mode = 'k8s';
+    vi.stubGlobal('fetch', vi.fn());
+    render(<WorkerWorkspaceFilesPanel workerName="w1" />);
+    expect(screen.getByText(/Kubernetes.*工作区/)).toBeInTheDocument();
+    expect(fetch).not.toHaveBeenCalled();
+  });
   it('loads workspace files under the configured base path', async () => {
     vi.stubEnv('NEXT_PUBLIC_BASE_PATH', '/dashboard');
     const fetchMock = vi.fn(async (input: RequestInfo | URL) =>

@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, Download, FileText, Folder, Loader2, RefreshCw, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import { WorkspaceFilesGate } from '../knowledge/workspace-files-gate';
 
 interface WorkspaceTreeEntry {
   kind: 'file' | 'directory';
@@ -48,6 +49,14 @@ function formatSize(size: number | null | undefined): string {
  * 可写；其余文件只读预览 + 下载，不再提供保存入口。
  */
 export function WorkerWorkspaceFilesPanel({ workerName }: { workerName: string }) {
+  return (
+    <WorkspaceFilesGate>
+      <WorkspaceFilesBrowser workerName={workerName} />
+    </WorkspaceFilesGate>
+  );
+}
+
+function WorkspaceFilesBrowser({ workerName }: { workerName: string }) {
   const [dir, setDir] = useState('');
   const [state, setState] = useState<ListState>('loading');
   const [entries, setEntries] = useState<WorkspaceTreeEntry[]>([]);

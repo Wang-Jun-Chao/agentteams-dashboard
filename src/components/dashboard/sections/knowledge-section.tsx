@@ -28,6 +28,7 @@
 // （2D 簇块布局纯函数族）、graph-2d（2D 图谱组件）、tree-rows（文件树行）。
 
 import { NativeSelect } from '@/components/ui/native-select';
+import { WorkspaceFilesGate } from './knowledge/workspace-files-gate';
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -87,6 +88,10 @@ const KnowledgeGraph3D = dynamic(
 
 // ── 主 section ─────────────────────────────────────────────────────────────
 export function KnowledgeSection() {
+  return <WorkspaceFilesGate><KnowledgeBrowser /></WorkspaceFilesGate>;
+}
+
+function KnowledgeBrowser() {
   const { data: workers } = useWorkers();
   const [worker, setWorker] = useState('');
   // KB 数据面（workspace-files/{tree,file-metadata,file-content}）是

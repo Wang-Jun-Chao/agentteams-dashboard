@@ -6,6 +6,9 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor } from '@te
 // （vitest 按文件隔离 module registry，只影响本文件）。
 configure({ asyncUtilTimeout: 5000 });
 
+const deployment = vi.hoisted(() => ({ mode: 'embedded', isLoading: false }));
+vi.mock('@/hooks/use-deployment-mode', () => ({ useDeploymentMode: () => deployment }));
+
 // 预热 3D chunk：把 dynamic() 的目标模块提前拉进模块缓存，消除并行负载下
 // 首次渲染拉 chunk 的延迟方差（根治 ②/③ 的偶发超时）。
 beforeAll(async () => {
@@ -189,6 +192,20 @@ describe('KnowledgeSection（v3：3D/2D 图谱 / 预览与图谱分离 / 团队�
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    deployment.mode = 'embedded';
+    deployment.isLoading = false;
+  });
+
+  it('等待模式判定，Kubernetes 下不请求 Docker 知识库', () => {
+    vi.stubGlobal('fetch', vi.fn());
+    deployment.isLoading = true;
+    const view = render(<KnowledgeSection />);
+    expect(fetch).not.toHaveBeenCalled();
+    deployment.isLoading = false;
+    deployment.mode = 'k8s';
+    view.rerender(<KnowledgeSection />);
+    expect(screen.getByText(/Kubernetes.*工作区/)).toBeInTheDocument();
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('① 顶层 404 → 显示服务端真实错误（容器/工作区缺失，非版本横幅）', async () => {
