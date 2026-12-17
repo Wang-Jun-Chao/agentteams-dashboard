@@ -16,7 +16,7 @@ const template = parseSquadManifest({ version: '1.2.2',
   skills: DEVELOPMENT_ROLES.map(r => ({ role: r.id, name: r.skillName, path: `v1/${r.skillName}/SKILL.md` })),
 });
 
-afterEach(() => { cleanup(); vi.resetAllMocks(); });
+afterEach(() => { cleanup(); vi.resetAllMocks(); vi.unstubAllGlobals(); });
 describe('development squad request dialog', () => {
   it('renders a compact request with linked skills and expandable Manager instructions', () => {
     const content = developmentSquadPrompt({ manifest: template, name: 'dev-team', repository: 'owner/demo', requestId: 'request-1' });
@@ -94,7 +94,8 @@ describe('development squad request dialog', () => {
     expect(screen.queryByText('GitHub 授权')).toBeNull();
     expect(screen.getByRole('button', { name: '开始' })).toBeEnabled();
   });
-  it('keeps uncertain delivery visible and reuses the request ID on a manual retry', async () => {
+  it('generates a request ID on LAN HTTP and reuses it on a manual retry', async () => {
+    vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
     vi.mocked(deployDevelopmentSquad).mockRejectedValue(new Error('delivery unknown'));
     render(<DevelopmentSquadDialog manifest={template} open onOpenChange={() => {}} onRequested={() => {}} />);
     await screen.findByDisplayValue('dev-team');
@@ -104,6 +105,7 @@ describe('development squad request dialog', () => {
     fireEvent.click(screen.getByRole('button', { name: '一键部署' }));
     await waitFor(() => expect(deployDevelopmentSquad).toHaveBeenCalledTimes(2));
     const calls = vi.mocked(deployDevelopmentSquad).mock.calls;
+    expect(calls[0][0].requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(calls[0][0].requestId).toEqual(calls[1][0].requestId);
   });
 });
