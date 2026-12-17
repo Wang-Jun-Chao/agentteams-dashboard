@@ -137,6 +137,10 @@ export function RunProcessDisclosure({
   // carries `running`. Manual expansion belongs only to its current phase.
   const live = active ?? (running || isStreaming === true);
   const open = userOpen?.live === live ? userOpen.open : live;
+  // Only the automatic live preview follows the tail. Explicitly opened
+  // processes use the timeline's scroll area, starting at the first step.
+  const autoPreview = live && userOpen?.live !== true;
+  const canJump = open && autoPreview && showJump;
   const trackElapsed = open && live && blocks.some((block) => {
     const tool = toolPayloadOf(block);
     return typeof tool?.started_at === 'number' && tool.finished_at === undefined && isBlockRunning(block, isStreaming === true);
@@ -151,17 +155,17 @@ export function RunProcessDisclosure({
   }, [trackElapsed]);
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!autoPreview) return;
     const follow = () => {
       const preview = previewRef.current;
       if (preview && followLatest.current) preview.scrollTop = preview.scrollHeight;
     };
     follow();
-    if (!live || !contentRef.current || typeof ResizeObserver === 'undefined') return;
+    if (!contentRef.current || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(follow);
     observer.observe(contentRef.current);
     return () => observer.disconnect();
-  }, [blocks, live, open]);
+  }, [blocks, autoPreview]);
 
   const parts = [`${steps.length} 步`];
   if (toolCount > 0) parts.push(`${toolCount} 次工具`);
@@ -176,12 +180,13 @@ export function RunProcessDisclosure({
     <section
       className="relative mt-1 w-full min-w-0 max-w-2xl"
       data-testid="run-process"
+      data-inline-process={autoPreview ? undefined : ''}
       data-state={open ? 'open' : 'closed'}
       data-steps={steps.length}
     >
       <button
         type="button"
-        className={`flex items-center gap-2 rounded-md bg-muted/55 px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted ${open && showJump ? 'w-[calc(100%-2rem)]' : 'w-full'}`}
+        className={`flex items-center gap-2 rounded-md bg-muted/55 px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted ${canJump ? 'w-[calc(100%-2rem)]' : 'w-full'}`}
         aria-label={live ? undefined : `执行过程，${detail}`}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
@@ -216,8 +221,8 @@ export function RunProcessDisclosure({
           id={panelId}
           ref={previewRef}
           data-testid="run-process-preview"
-          className="custom-scrollbar mt-1 max-h-32 overflow-y-auto overscroll-contain pr-1"
-          onScroll={(event) => {
+          className={autoPreview ? 'custom-scrollbar mt-1 max-h-32 overflow-y-auto overscroll-contain pr-1' : 'mt-1 pr-1'}
+          onScroll={!autoPreview ? undefined : (event) => {
             const panel = event.currentTarget;
             followLatest.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 4;
             setShowJump(!followLatest.current);
@@ -329,7 +334,7 @@ export function RunProcessDisclosure({
           </ol>
         </div>
       )}
-      {open && showJump && (
+      {canJump && (
         <button
           type="button"
           aria-label="跳到最新步骤"

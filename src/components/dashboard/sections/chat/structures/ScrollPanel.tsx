@@ -121,6 +121,7 @@ export const ScrollPanel = React.forwardRef<ScrollPanelHandle, ScrollPanelProps>
   const handleAtBottomChange = useCallback((atBottom: boolean) => {
     if (atBottomRef.current !== atBottom) {
       atBottomRef.current = atBottom;
+      if (atBottom) followLatestRef.current = true;
       onAtBottomChange?.(atBottom);
     }
   }, [onAtBottomChange]);
@@ -271,7 +272,18 @@ export const ScrollPanel = React.forwardRef<ScrollPanelHandle, ScrollPanelProps>
   }
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div
+      className="relative flex min-h-0 flex-1 flex-col"
+      onClickCapture={(event) => {
+        // Opening a long process is a request to read from the clicked row.
+        // Do not treat that height change as new streaming output.
+        if (event.target instanceof Element && event.target.closest(
+          '[data-inline-process] :is(button[aria-expanded="false"], details:not([open]) > summary)'
+        )) {
+          followLatestRef.current = false;
+        }
+      }}
+    >
       <span className="sr-only" aria-live="polite">
         {highlightedIndex === null ? '' : `已定位到第 ${highlightedIndex + 1} 条消息`}
       </span>

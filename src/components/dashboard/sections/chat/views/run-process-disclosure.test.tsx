@@ -248,22 +248,24 @@ describe('live process preview', () => {
     expect(preview.scrollTop).toBe(800);
   });
 
-  it('opens completed runs at the newest steps and allows going back to them after reading history', () => {
-    const scrollHeight = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(224);
-    try {
-      const blocks = Array.from({ length: 7 }, (_, index) => ({ type: 'thinking' as const, content: `步骤 ${index + 1}` }));
-      render(<RunProcessDisclosure blocks={blocks} active={false} />);
-      fireEvent.click(screen.getByRole('button', { name: /^执行过程/ }));
-      const preview = screen.getByTestId('run-process-preview');
-      expect(preview.scrollTop).toBe(224);
-      Object.defineProperty(preview, 'clientHeight', { value: 128 });
-      preview.scrollTop = 0;
-      fireEvent.scroll(preview);
-      fireEvent.click(screen.getByRole('button', { name: '跳到最新步骤' }));
-      expect(preview.scrollTop).toBe(224);
-    } finally {
-      scrollHeight.mockRestore();
-    }
+  it('shows the whole history inline with each step collapsed on every open', () => {
+    const blocks = Array.from({ length: 75 }, (_, index) => ({ type: 'thinking' as const, content: `步骤 ${index + 1}` }));
+    render(<RunProcessDisclosure blocks={blocks} active={false} />);
+    const toggle = screen.getByRole('button', { name: /^执行过程/ });
+    fireEvent.click(toggle);
+    const preview = screen.getByTestId('run-process-preview');
+    expect(preview).not.toHaveClass('max-h-32');
+    expect(preview).not.toHaveClass('overflow-y-auto');
+    const steps = screen.getAllByRole('listitem');
+    expect(steps).toHaveLength(75);
+    expect(steps[0]).toHaveTextContent('步骤 1');
+    expect(steps[74]).toHaveTextContent('步骤 75');
+    expect(preview.querySelectorAll('[aria-expanded="false"]')).toHaveLength(75);
+    fireEvent.click(screen.getByText('步骤 2'));
+    expect(preview.querySelectorAll('[aria-expanded="true"]')).toHaveLength(1);
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(screen.getByTestId('run-process-preview').querySelector('[aria-expanded="true"]')).toBeNull();
   });
 });
 

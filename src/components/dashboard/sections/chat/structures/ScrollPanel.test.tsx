@@ -121,6 +121,37 @@ describe('ScrollPanel', () => {
     expect(virtuosoMock.scrollToIndex).not.toHaveBeenCalled();
   });
 
+  it('keeps the first process step in view when expanding history at the bottom', () => {
+    vi.useFakeTimers();
+    render(
+      <ScrollPanel
+        items={[message('long-run')]}
+        itemContent={() => <section data-inline-process=""><button aria-expanded="false"><span>执行过程</span></button></section>}
+        hasNextPage={false}
+        isFetchingNextPage={false}
+        onLoadMore={() => {}}
+      />
+    );
+    const { totalListHeightChanged, atBottomStateChange } = virtuosoMock.props as {
+      totalListHeightChanged: (_height: number) => void;
+      atBottomStateChange: (_atBottom: boolean) => void;
+    };
+    virtuosoMock.scrollToIndex.mockClear();
+    fireEvent.click(screen.getByText('执行过程'));
+    act(() => {
+      atBottomStateChange(false);
+      totalListHeightChanged(3600);
+      vi.advanceTimersByTime(32);
+    });
+    expect(virtuosoMock.scrollToIndex).not.toHaveBeenCalled();
+    act(() => {
+      atBottomStateChange(true);
+      totalListHeightChanged(1200);
+      vi.advanceTimersByTime(32);
+    });
+    expect(virtuosoMock.scrollToIndex).toHaveBeenCalledTimes(1);
+  });
+
   it('follows a growing reply until the reader scrolls up, then resumes at the bottom', () => {
     vi.useFakeTimers();
     render(
