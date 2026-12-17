@@ -10,6 +10,18 @@ import { useMatrixStore } from '@/lib/matrix-store';
 import type { AnswerSendResult } from './confirmation-reply';
 
 export const SecureInputSender = createContext<string | undefined>(undefined);
+class ExpiredRequest extends Error {}
+
+function LocalDashboardLink() {
+  const port = Number(process.env.NEXT_PUBLIC_DASHBOARD_LOOPBACK_PORT);
+  if (!Number.isInteger(port) || port < 1 || port > 65535 || globalThis.crypto?.subtle) return null;
+  return <div className="mt-1 text-xs">
+    若服务部署在这台电脑上，请
+    <a className="underline text-primary" href={`http://127.0.0.1:${port}${apiUrl('/')}`}
+      target="_blank" rel="noopener noreferrer">打开本机 Dashboard</a>，登录后回到「AgentTeams助手」。
+  </div>;
+}
+
 export function secureInputId(text: string) {
   return /^\[secure_input:([a-f0-9]{32})\]$/.exec(text.trim())?.[1];
 }
@@ -76,7 +88,7 @@ export function SecureInputCard({ id, onReply }: { id: string; onReply: (_messag
       method: action ? 'POST' : 'GET', cache: 'no-store', redirect: 'error',
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body,
     });
-    if (res.status === 410) throw new Error('申请已过期，请让平台助手重新发起。');
+    if (res.status === 410) throw new ExpiredRequest('申请已过期，请让平台助手重新发起。');
     if (res.status === 403) throw new Error('当前账号无权填写。');
     if (!res.ok) throw new Error('暂时无法读取安全申请，请检查登录和服务版本。');
     const data: Card = await res.json();
@@ -115,7 +127,8 @@ export function SecureInputCard({ id, onReply }: { id: string; onReply: (_messag
 
   if (!token || !user) return <span>请先登录会话。</span>;
   if (error) return <div className="text-xs text-muted-foreground" role="status">{error.message}
-    <button className="ml-2 underline" onClick={() => void refetch()}>刷新</button></div>;
+    <button className="ml-2 underline" onClick={() => void refetch()}>刷新</button>
+    {error instanceof ExpiredRequest && <LocalDashboardLink />}</div>;
   if (!data) return <span role="status">正在读取安全申请…</span>;
   const display = data.display;
   const label = display?.label || '凭证';
@@ -146,7 +159,8 @@ export function SecureInputCard({ id, onReply }: { id: string; onReply: (_messag
         <div>目标 · <bdi>{data.target || data.name}</bdi></div>
         <div dir="ltr" className="break-all">{data.endpoint}</div>
       </div>
-      {globalThis.crypto?.subtle && data.publicKey ?
+      {!data.publicKey ? <p role="alert">申请缺少加密公钥，请让平台助手重新发起。</p> :
+        globalThis.crypto?.subtle ?
         <>
           <label className="flex flex-col gap-1 text-xs">
             <bdi>{label}</bdi>
@@ -155,7 +169,7 @@ export function SecureInputCard({ id, onReply }: { id: string; onReply: (_messag
           </label>
           <p id={privacyNoteId} className="text-xs text-muted-foreground">凭证加密提交，不会发到聊天，也不会作为模型输入。</p>
         </> :
-        <p role="alert">请使用 HTTPS 或本机地址打开。</p>}
+        <div role="alert">当前页面无法加密凭证，请使用 HTTPS 或本机地址。<LocalDashboardLink /></div>}
       <div className="flex items-center justify-end gap-2">
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void finish('cancel')}>取消</Button>
         <Button size="sm" type="submit" disabled={busy || !globalThis.crypto?.subtle || !data.publicKey}

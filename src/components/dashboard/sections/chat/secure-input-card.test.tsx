@@ -11,7 +11,7 @@ const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 20
 const info = { id, display: { title: '添加推理服务', description: '用于研发团队的模型调用', label: 'API Key', placeholder: '粘贴密钥', submitLabel: '保存连接' }, provider: 'bailian', name: 'demo', model: 'demo-model', recipient: '@admin:test',
   endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1', status: 'pending',
   publicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64') };
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); useMatrixStore.setState({ accessToken: '', userId: '' }); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); useMatrixStore.setState({ accessToken: '', userId: '' }); });
 
 it('accepts only an exact standalone card reference', () => {
   expect(secureInputId(marker)).toBe(id);
@@ -115,10 +115,43 @@ it('cancels a GitHub request without sending the typed token', async () => {
   expect(JSON.stringify(reply.mock.calls)).not.toContain('discard-test-value');
 });
 
+it('offers a clean local link on HTTP without allowing plaintext submission', async () => {
+  vi.stubGlobal('crypto', {});
+  vi.stubEnv('NEXT_PUBLIC_DASHBOARD_LOOPBACK_PORT', '18090');
+  vi.stubEnv('NEXT_PUBLIC_BASE_PATH', '/dashboard');
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(info)));
+  mount();
+  const link = await screen.findByRole('link', { name: '打开本机 Dashboard' });
+  expect(link.getAttribute('href')).toBe('http://127.0.0.1:18090/dashboard/');
+  expect(link.getAttribute('rel')).toContain('noreferrer');
+  expect(screen.queryByLabelText('API Key')).toBeNull();
+  expect(screen.getByRole('button', { name: '保存连接' }).hasAttribute('disabled')).toBe(true);
+});
+
+it('does not suggest a local service unless configured with a valid port', async () => {
+  vi.stubGlobal('crypto', {});
+  vi.stubEnv('NEXT_PUBLIC_DASHBOARD_LOOPBACK_PORT', '18090@example.org');
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(info)));
+  mount();
+  await screen.findByRole('alert');
+  expect(screen.queryByRole('link')).toBeNull();
+});
+
+it('distinguishes a missing request key from an insecure browser', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ...info, publicKey: undefined })));
+  mount();
+  await screen.findByText(/缺少加密公钥/);
+  expect(screen.queryByLabelText('API Key')).toBeNull();
+});
+
 it('makes expired cards read only', async () => {
+  vi.stubGlobal('crypto', {});
+  vi.stubEnv('NEXT_PUBLIC_DASHBOARD_LOOPBACK_PORT', '18090');
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 410 })));
   mount();
   await screen.findByText(/申请已过期/);
+  expect(screen.getByRole('link').getAttribute('href')).toBe('http://127.0.0.1:18090/');
   expect(screen.queryByRole('button', { name: '保存连接' })).toBeNull();
 });
 
