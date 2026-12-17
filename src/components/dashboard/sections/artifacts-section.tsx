@@ -4,7 +4,8 @@
 // 插件 Artifacts.tsx → dashboard 侧边栏 section）。
 //
 // 功能对齐插件 Artifacts tab（v0.4.98 再版 9 形态）：
-//   · 正源：Controller 项目产物（#1169 端点，dashboard 走 /api/agentteams/
+//   · 主任务与执行节点：/tasks 索引及各节点版本化文件，与任务房间共用下载地址。
+//   · 旧版 Controller 项目产物（#1169 端点，dashboard 走 /api/agentteams/
 //     projects 代理）——项目 → 任务 → 产物文件树，左右分栏
 //   · 排序（时间新→旧/旧→新/名称）+ 团队筛选（纯前端）
 //   · 文件按扩展名分类型（图片/文档/数据/代码/其他）+ 图标
@@ -72,6 +73,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { SectionHeader } from '@/components/dashboard/section-header';
+import { listTaskOutputs, taskFileUrl, type TaskFile, type TaskNode } from '@/lib/task-files';
+import { ApiError } from '@/lib/api-error';
 import { projectTs } from '@/lib/project-time';
 import {
   getProjectWorkflow,
@@ -91,7 +94,7 @@ import { isSlideDocument } from '@/lib/document-preview';
 const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp']);
 const DOC_EXT = new Set(['md', 'markdown', 'txt', 'rst', 'pdf', 'doc', 'docx', 'html']);
 const DATA_EXT = new Set(['json', 'csv', 'tsv', 'yaml', 'yml', 'xml', 'sql']);
-const CODE_EXT = new Set(['py', 'ts', 'tsx', 'js', 'jsx', 'go', 'rs', 'java', 'c', 'cpp', 'sh', 'toml', 'ini']);
+const CODE_EXT = new Set(['patch', 'diff', 'mjs', 'cjs', 'css', 'py', 'ts', 'tsx', 'js', 'jsx', 'go', 'rs', 'java', 'c', 'cpp', 'sh', 'toml', 'ini']);
 
 type ArtifactKind = 'image' | 'document' | 'data' | 'code' | 'other';
 
@@ -131,6 +134,41 @@ interface FileEntry {
   taskId: string;
   /** 下载/预览参数：path=undefined → 结果文件（result_path）。 */
   path?: string;
+  file?: TaskFile;
+}
+
+function fileHref(entry: FileEntry) {
+  return entry.file
+    ? taskFileUrl({ runId: entry.taskId, teamId: entry.teamId }, entry.file)
+    : getTaskArtifactUrl(entry.projectId, entry.taskId, entry.path);
+}
+
+type TaskGroup = Omit<ProjectSummary, 'status'> & { status?: never; nodes: TaskNode[] };
+type ArtifactGroup = ProjectSummary | TaskGroup;
+
+const nodeStatus: Record<string, string> = {
+  planned: '待执行', pending: '待执行', in_progress: '执行中', submitted: '已提交',
+  completed: '已完成', blocked: '受阻', cancelled: '已取消', failed: '失败',
+};
+
+function taskGroups(nodes: TaskNode[]) {
+  const groups = new Map<string, TaskGroup>();
+  for (const node of nodes) {
+    const id = JSON.stringify([node.team_id, node.main_task_id]);
+    let group = groups.get(id);
+    if (!group) {
+      group = { project_id: id, title: node.main_task_id || node.title, team_id: node.team_id, nodes: [] };
+      groups.set(id, group);
+    }
+    if (node.task_id === node.main_task_id) {
+      group.title = node.title || node.task_id;
+      group.created_at = node.created_at;
+    }
+    // The main task already has a header. Keep its own files and every child,
+    // including pending steps that have yet to publish any outputs.
+    if (node.task_id !== node.main_task_id || node.files.length || node.failed) group.nodes.push(node);
+  }
+  return [...groups.values()];
 }
 
 type SortMode = 'time_desc' | 'time_asc' | 'name';
@@ -143,7 +181,7 @@ type Selection =
 
 interface PreviewState {
   entry: FileEntry;
-  status: 'loading' | 'ready' | 'binary' | 'error' | 'document';
+  status: 'confirm' | 'loading' | 'ready' | 'binary' | 'error' | 'document';
   text?: string;
   error?: string;
 }
@@ -171,6 +209,9 @@ function formatTime(ts: number): string {
 
 export function ArtifactsSection() {
   const [data, setData] = useState<ProjectListResponse | null>(null);
+  const [nodes, setNodes] = useState<TaskNode[]>([]);
+  const [nodeError, setNodeError] = useState(false);
+  const active = useRef<AbortController | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tasksByProject, setTasksByProject] = useState<Record<string, WorkflowTaskDetail[]>>({});
@@ -188,30 +229,41 @@ export function ArtifactsSection() {
   const loadedRef = useRef<Set<string>>(new Set());
 
   const refresh = useCallback(async () => {
+    active.current?.abort();
+    const controller = new AbortController();
+    active.current = controller;
+    const { signal } = controller;
     setLoading(true);
     setLoadError(null);
-    try {
-      const list = await listProjects();
-      setData(list);
-      // 手动刷新 = 全量重拉（分类计数跟着刷新，不残留旧项目的 tasks_detail）。
-      loadedRef.current.clear();
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : '项目列表加载失败');
-    } finally {
-      setLoading(false);
-    }
+    setNodeError(false);
+    await Promise.all([
+      listProjects().then(list => {
+        if (signal.aborted) return;
+        loadedRef.current.clear();
+        setData(list);
+      }).catch(err => {
+        if (!signal.aborted) setLoadError(err instanceof Error ? err.message : '项目列表加载失败');
+      }),
+      listTaskOutputs(signal).then(tasks => {
+        if (!signal.aborted) setNodes(tasks);
+      }).catch(err => {
+        if (!signal.aborted) setNodeError(!(err instanceof ApiError && err.status === 404));
+      }),
+    ]);
+    if (!signal.aborted) setLoading(false);
   }, []);
 
   useEffect(() => {
     void refresh();
-    // 团队筛选选项（失败不阻塞主流程）。
-    agentteamsApi
-      .listTeams()
-      .then((teams) => setTeamNames(teams.map((t) => t.name)))
+    agentteamsApi.listTeams()
+      .then(teams => setTeamNames(teams.map(t => t.name)))
       .catch(() => setTeamNames([]));
+    return () => active.current?.abort();
   }, [refresh]);
 
-  const projects = useMemo(() => data?.projects ?? [], [data]);
+  const legacyProjects = useMemo(() => data?.projects ?? [], [data]);
+  const projects = useMemo<ArtifactGroup[]>(() => [...legacyProjects, ...taskGroups(nodes)], [legacyProjects, nodes]);
+  const failedNodes = nodes.filter(node => node.failed && (teamFilter === 'all' || node.team_id === teamFilter)).length;
 
   const sortedProjects = useMemo(() => {
     const list = projects.filter(
@@ -229,7 +281,7 @@ export function ArtifactsSection() {
     });
   }, [projects, sort, teamFilter]);
 
-  /** 展开项目时懒加载 tasks_detail（对齐插件：树节点按需拉取）。 */
+  /** Only legacy projects have a workflow endpoint. */
   const loadTasks = useCallback(async (project: ProjectSummary) => {
     setTasksLoading((prev) => ({ ...prev, [project.project_id]: true }));
     setTasksError((prev) => {
@@ -256,11 +308,12 @@ export function ArtifactsSection() {
     }
   }, []);
 
+  // 主任务和子任务通过 /tasks 及版本化文件接口加载，旧项目继续走 workflow。
   // 分类自动加载（9/16 装验反馈：分类计数需展开具体项目后才出现）：项目列表
   // 就绪后自动拉全部项目的 tasks_detail（并发 3），类型分类计数/全部产物
   // 立即可用，不再依赖手动展开。
   useEffect(() => {
-    const pending = projects.filter((p) => !loadedRef.current.has(p.project_id));
+    const pending = legacyProjects.filter((p) => !loadedRef.current.has(p.project_id));
     if (pending.length === 0) return;
     let i = 0;
     const worker = async () => {
@@ -273,25 +326,36 @@ export function ArtifactsSection() {
     void Promise.all(
       Array.from({ length: Math.min(3, pending.length) }, () => worker()),
     );
-  }, [projects, loadTasks]);
+  }, [legacyProjects, loadTasks]);
 
   const toggleProject = useCallback(
-    (project: ProjectSummary) => {
-      setExpanded((prev) => {
-        const next = { ...prev, [project.project_id]: !prev[project.project_id] };
-        if (next[project.project_id] && !tasksByProject[project.project_id]) {
-          void loadTasks(project);
-        }
-        return next;
-      });
+    (project: ArtifactGroup) => {
+      const id = project.project_id;
+      if (!('nodes' in project) && !expanded[id] && tasksError[id] && !tasksLoading[id]) {
+        void loadTasks(project);
+      }
+      setExpanded(prev => ({ ...prev, [id]: !prev[id] }));
     },
-    [loadTasks, tasksByProject],
+    [expanded, loadTasks, tasksError, tasksLoading],
   );
 
   /** 全部产物文件条目（仅已展开/已加载的项目——对齐插件按需语义）。 */
   const allFiles = useMemo<FileEntry[]>(() => {
     const out: FileEntry[] = [];
-    for (const project of projects) {
+    for (const project of sortedProjects) {
+      if ('nodes' in project) {
+        for (const task of project.nodes) {
+          for (const file of task.files) {
+            out.push({
+              key: JSON.stringify([project.project_id, task.task_id, file.artifactId, file.name, file.version]),
+              name: file.name, kind: kindOf(file.name), source: project.title, file,
+              taskLabel: [task.title || task.task_id, task.assigned_to].filter(Boolean).join(' · '),
+              projectId: project.project_id, teamId: task.team_id, taskId: task.task_id,
+            });
+          }
+        }
+        continue;
+      }
       const tasks = tasksByProject[project.project_id];
       if (!tasks) continue;
       const title = project.title || project.project_id;
@@ -330,7 +394,7 @@ export function ArtifactsSection() {
       }
     }
     return out;
-  }, [projects, tasksByProject]);
+  }, [sortedProjects, tasksByProject]);
 
   /** 各类型计数（分类节点角标）。 */
   const kindCounts = useMemo(() => {
@@ -354,13 +418,19 @@ export function ArtifactsSection() {
     }
   }, [selected, allFiles]);
 
-  const openPreview = useCallback((entry: FileEntry) => {
+  const openPreview = useCallback((entry: FileEntry, confirmed = false) => {
+    if (entry.file?.sensitive && !confirmed) {
+      setPreview({ entry, status: 'confirm' });
+      return;
+    }
     if (isSlideDocument(entry.name)) {
       setPreview({ entry, status: 'document' });
       return;
     }
-    const url = getTaskArtifactUrl(entry.projectId, entry.taskId, entry.path);
+    const url = fileHref(entry);
     setPreview({ entry, status: 'loading' });
+    // An older response must not reopen a dismissed or replaced preview.
+    const finish = (next: PreviewState) => setPreview(current => current?.entry === entry ? next : current);
     void (async () => {
       try {
         const res = await fetch(url, { cache: 'no-store' });
@@ -373,29 +443,29 @@ export function ArtifactsSection() {
           } catch {
             // non-JSON error body; keep the status
           }
-          setPreview({ entry, status: 'error', error: detail });
+          finish({ entry, status: 'error', error: detail });
           return;
         }
         const type = res.headers.get('content-type') ?? '';
         if (entry.kind === 'image' || type.startsWith('image/')) {
           // 图片：<img> 走代理直链（同域，携带会话 cookie）
-          setPreview({ entry, status: 'ready' });
+          finish({ entry, status: 'ready' });
           return;
         }
         const blob = await res.blob();
         if (blob.size > PREVIEW_MAX_BYTES) {
-          setPreview({ entry, status: 'binary' });
+          finish({ entry, status: 'binary' });
           return;
         }
         const text = await blob.text();
         // 文本嗅探：含 NUL 字节视为二进制
         if (text.includes('\u0000')) {
-          setPreview({ entry, status: 'binary' });
+          finish({ entry, status: 'binary' });
           return;
         }
-        setPreview({ entry, status: 'ready', text });
+        finish({ entry, status: 'ready', text });
       } catch (err) {
-        setPreview({ entry, status: 'error', error: err instanceof Error ? err.message : '预览失败' });
+        finish({ entry, status: 'error', error: err instanceof Error ? err.message : '预览失败' });
       }
     })();
   }, []);
@@ -422,7 +492,7 @@ export function ArtifactsSection() {
         active: false,
       });
       segs.push({
-        label: selected.taskId,
+        label: (proj && 'nodes' in proj && proj.nodes.find(node => node.task_id === selected.taskId)?.title) || selected.taskId,
         onSelect: () => setSelected(selected),
         active: true,
       });
@@ -457,7 +527,11 @@ export function ArtifactsSection() {
                 <SelectItem value="name">名称 A→Z</SelectItem>
               </SelectContent>
             </Select>
-            <Select value={teamFilter} onValueChange={setTeamFilter}>
+            <Select value={teamFilter} onValueChange={value => {
+              setTeamFilter(value);
+              setSelected({ kind: 'root' });
+              setPreview(null);
+            }}>
               <SelectTrigger className="w-36">
                 <SelectValue />
               </SelectTrigger>
@@ -481,6 +555,11 @@ export function ArtifactsSection() {
         </div>
       )}
 
+      {(nodeError || failedNodes > 0) && (
+        <p role="alert" className="text-xs text-amber-700 dark:text-amber-400">
+          {nodeError ? '任务列表加载失败' : `${failedNodes} 个任务的产物加载失败`}，请刷新重试。
+        </p>
+      )}
       {degraded && (
         <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
           <CircleAlert className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
@@ -494,7 +573,7 @@ export function ArtifactsSection() {
               <p className="mt-1 break-all text-muted-foreground">{degraded.error.slice(0, 220)}</p>
             )}
             <p className="mt-1 text-muted-foreground">
-              产物功能依赖 Controller 项目端点（#1169）——升级 Controller 后刷新即可。
+              项目产物暂不可用，任务产物仍可单独加载。
             </p>
           </div>
         </div>
@@ -502,7 +581,7 @@ export function ArtifactsSection() {
 
       <div className="flex flex-col lg:flex-row items-stretch overflow-hidden rounded-lg border bg-background/40" style={{ minHeight: 420 }}>
         {/* 左栏：产物树（全部 / 类型分类 / 项目→任务）；小屏改横排整宽，详情在下 */}
-        <div className="w-full lg:w-[280px] shrink-0 overflow-y-auto border-b lg:border-b-0 lg:border-r bg-muted/20 p-2 lg:max-h-[calc(100vh-320px)]" style={{ minHeight: 420 }}>
+        <div className="w-full min-w-0 lg:w-[clamp(18rem,27vw,25rem)] shrink-0 overflow-y-auto border-b lg:border-b-0 lg:border-r bg-muted/20 p-2 lg:max-h-[calc(100vh-320px)]" style={{ minHeight: 420 }}>
           <TreeRow
             label="全部产物"
             icon={FolderOpen}
@@ -536,7 +615,7 @@ export function ArtifactsSection() {
               <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             )}
             <FolderOpen className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span className="truncate">项目产物</span>
+            <span className="truncate">任务与项目产物</span>
             <span className="ml-auto text-xs text-muted-foreground">
               {sortedProjects.length > 0 ? String(sortedProjects.length) : ''}
             </span>
@@ -544,15 +623,15 @@ export function ArtifactsSection() {
           {projectsGroupOpen && (
             <>
               {sortedProjects.length === 0 && !loading && !degraded && (
-                <p className="px-2 py-3 text-xs text-muted-foreground">暂无项目</p>
+                <p className="px-2 py-3 text-xs text-muted-foreground">暂无任务产物或项目</p>
               )}
               {sortedProjects.map((project) => {
-                const tasks = tasksByProject[project.project_id];
+                const tasks = 'nodes' in project ? project.nodes : tasksByProject[project.project_id];
                 const isExpanded = !!expanded[project.project_id];
                 const ts = projectTs(project);
                 const title = project.title || project.project_id;
                 return (
-                  <div key={project.project_id}>
+                  <div key={project.project_id} className="ms-10 min-w-0">
                     <div
                       className={`flex items-center gap-1 rounded-md px-1.5 py-1 text-xs cursor-pointer hover:bg-muted ${
                         selected.kind === 'project' && selected.projectId === project.project_id
@@ -561,7 +640,7 @@ export function ArtifactsSection() {
                       }`}
                       onClick={() => {
                         setSelected({ kind: 'project', projectId: project.project_id });
-                        if (!isExpanded) void loadTasks(project);
+                        if (!isExpanded) toggleProject(project);
                       }}
                     >
                       <button
@@ -583,7 +662,7 @@ export function ArtifactsSection() {
                       </button>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1">
-                          <span className="truncate" title={title}>
+                          <span className="min-w-0 [overflow-wrap:anywhere]" title={title}>
                             {title}
                           </span>
                           {project.status && project.status !== 'active' && (
@@ -593,7 +672,7 @@ export function ArtifactsSection() {
                           )}
                         </div>
                         {(project.team_id || ts > 0) && (
-                          <p className="truncate text-xs text-muted-foreground">
+                          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
                             {project.team_id || ''}
                             {project.team_id && ts > 0 ? ' · ' : ''}
                             {ts > 0 ? formatTime(ts) : ''}
@@ -602,10 +681,10 @@ export function ArtifactsSection() {
                       </div>
                     </div>
                     {isExpanded && (
-                      <div className="ml-4 border-l pl-1">
+                      <div className="ms-7 min-w-0 border-s ps-3">
                         {tasksError[project.project_id] && (
-                          <p className="px-1.5 py-1 text-xs text-red-600 dark:text-red-400">
-                            {tasksError[project.project_id].slice(0, 120)}
+                          <p className="px-1.5 py-1 text-xs text-red-600 dark:text-red-400 [overflow-wrap:anywhere]">
+                            {tasksError[project.project_id]}
                           </p>
                         )}
                         {tasks && tasks.length === 0 && (
@@ -631,14 +710,15 @@ export function ArtifactsSection() {
                                 })
                               }
                             >
-                              <span className="truncate font-mono text-xs text-muted-foreground" title={task.task_id}>
-                                {task.task_id}
+                              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                                <span className="block font-medium" title={task.task_id}>
+                                  {('title' in task && task.title) || task.task_id}
+                                </span>
+                                {task.assigned_to && <span className="block text-muted-foreground">{task.assigned_to}</span>}
                               </span>
-                              {task.assigned_to && (
-                                <span className="truncate text-xs text-muted-foreground">· {task.assigned_to}</span>
-                              )}
-                              <span className="ml-auto text-xs text-muted-foreground shrink-0">
-                                {taskFiles.length > 0 ? `${taskFiles.length} 文件` : ''}
+                              <span className="shrink-0 text-right text-xs text-muted-foreground">
+                                {task.status && <span className="block">{nodeStatus[task.status] || task.status}</span>}
+                                {'failed' in task && task.failed ? '加载失败' : `${taskFiles.length} 文件`}
                               </span>
                             </div>
                           );
@@ -653,8 +733,8 @@ export function ArtifactsSection() {
         </div>
 
         {/* 右栏：面包屑（回上级）+ 文件列表 */}
-        <div className="flex-1 overflow-y-auto p-3" style={{ maxHeight: 'calc(100vh - 320px)', minHeight: 420 }}>
-          <nav className="mb-2 flex items-center gap-1 text-xs text-muted-foreground" aria-label="当前层级">
+        <div className="min-w-0 flex-1 overflow-y-auto p-3" style={{ maxHeight: 'calc(100vh - 320px)', minHeight: 420 }}>
+          <nav className="mb-2 flex flex-wrap items-center gap-1 text-xs text-muted-foreground" aria-label="当前层级">
             {breadcrumb.map((seg, i) => (
               <span key={i} className="flex items-center gap-1 min-w-0">
                 {i > 0 && (
@@ -662,7 +742,7 @@ export function ArtifactsSection() {
                 )}
                 <button
                   type="button"
-                  className={`truncate max-w-[220px] hover:text-foreground hover:underline ${
+                  className={`min-w-0 text-left [overflow-wrap:anywhere] hover:text-foreground hover:underline ${
                     seg.active ? 'font-medium text-foreground cursor-default' : ''
                   }`}
                   onClick={() => !seg.active && seg.onSelect()}
@@ -677,8 +757,8 @@ export function ArtifactsSection() {
             <div className="flex h-full flex-col items-center justify-center gap-2 text-muted-foreground">
               <SearchX className="h-8 w-8" aria-hidden="true" />
               <p className="text-xs">
-                {selected.kind === 'root' && sortedProjects.length > 0
-                  ? '暂无已加载的产物——展开左侧项目加载任务产物'
+                {loading ? '正在加载产物…' : selected.kind === 'task' || selected.kind === 'project'
+                  ? '当前节点暂无交付文件'
                   : '该分类下还没有文件'}
               </p>
             </div>
@@ -696,18 +776,18 @@ export function ArtifactsSection() {
                   >
                     <KindIcon className={`h-4 w-4 shrink-0 ${meta.className}`} aria-hidden="true" />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium" title={entry.name}>
+                      <p className="font-medium [overflow-wrap:anywhere]" title={entry.name}>
                         {entry.name}
                       </p>
-                      <p className="truncate text-xs text-muted-foreground">
+                      <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
                         {entry.source}
-                        {entry.path ? '' : ' · 结果文件'}
+                        {entry.file ? (entry.file.kind === 'intermediate' ? ' · 中间产物' : '') : entry.path ? '' : ' · 结果文件'}
                       </p>
                     </div>
                     <Badge variant="secondary" className="h-4 px-1 text-xs shrink-0">
                       {meta.label}
                     </Badge>
-                    <span className="hidden text-xs text-muted-foreground sm:inline shrink-0">
+                    <span className="hidden max-w-[35%] text-xs text-muted-foreground sm:inline [overflow-wrap:anywhere]">
                       {entry.taskLabel}
                     </span>
                     <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
@@ -721,7 +801,7 @@ export function ArtifactsSection() {
                         <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                       </Button>
                       <ArtifactDownloadButton
-                        href={getTaskArtifactUrl(entry.projectId, entry.taskId, entry.path)}
+                        href={fileHref(entry)}
                         filename={entry.name}
                       />
                     </div>
@@ -739,23 +819,29 @@ export function ArtifactsSection() {
           ? 'inset-y-0 left-auto right-0 top-0 flex h-dvh w-[min(52rem,100vw)] max-w-none translate-x-0 translate-y-0 flex-col rounded-none sm:max-w-none'
           : 'sm:max-w-5xl max-w-[95vw]'}>
           <DialogHeader>
-            <DialogTitle className="truncate">
+            <DialogTitle className="pr-6 [overflow-wrap:anywhere]">
               {preview ? `${preview.entry.name} — 预览` : ''}
             </DialogTitle>
-            <DialogDescription className="truncate">
+            <DialogDescription className="[overflow-wrap:anywhere]">
               {preview ? `${preview.entry.source} · ${preview.entry.taskLabel}` : ''}
             </DialogDescription>
           </DialogHeader>
           {preview?.status === 'document' && (
             <div className="min-h-0 flex-1 overflow-hidden rounded-md border">
               <DocumentPreview
-                url={getTaskArtifactUrl(preview.entry.projectId, preview.entry.taskId, preview.entry.path)}
+                url={fileHref(preview.entry)}
                 filename={preview.entry.name}
               />
             </div>
           )}
           {preview && preview.status !== 'document' && (
             <div className="max-h-[70vh] overflow-y-auto rounded-md border bg-muted/20 p-3">
+              {preview.status === 'confirm' && (
+                <div className="space-y-3">
+                  <p>可能含有敏感信息，请确认后查看。</p>
+                  <Button onClick={() => openPreview(preview.entry, true)}>确认查看</Button>
+                </div>
+              )}
               {preview.status === 'loading' && (
                 <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -777,7 +863,7 @@ export function ArtifactsSection() {
               {preview.status === 'ready' &&
                 (preview.entry.kind === 'image' ? (
                   <img
-                    src={getTaskArtifactUrl(preview.entry.projectId, preview.entry.taskId, preview.entry.path)}
+                    src={fileHref(preview.entry)}
                     alt={preview.entry.name}
                     className="max-w-full rounded-md"
                   />
@@ -787,7 +873,7 @@ export function ArtifactsSection() {
                   <div className="space-y-2">
                     <div className="flex justify-end">
                       <ArtifactDownloadButton
-                        href={getTaskArtifactUrl(preview.entry.projectId, preview.entry.taskId, preview.entry.path)}
+                        href={fileHref(preview.entry)}
                         filename={preview.entry.name}
                         withLabel
                       />
@@ -795,7 +881,8 @@ export function ArtifactsSection() {
                     <HtmlPreview
                       html={preview.text ?? ''}
                       title={`${preview.entry.name} 预览`}
-                      baseHref={getTaskArtifactUrl(preview.entry.projectId, preview.entry.taskId, preview.entry.path)}
+                      interactive={preview.entry.file ? false : undefined}
+                      baseHref={fileHref(preview.entry)}
                     />
                   </div>
                 ) : (

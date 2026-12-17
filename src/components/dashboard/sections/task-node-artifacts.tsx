@@ -11,29 +11,10 @@ import { HtmlPreview } from '@/components/dashboard/html-preview';
 import { MarkdownMessage } from './chat/markdown-message';
 import { DocumentPreview } from '@/components/dashboard/document-preview';
 import { isSlideDocument } from '@/lib/document-preview';
-import { apiUrl, requestJson } from '@/lib/api-base';
+import { taskFileUrl as fileUrl, type TaskFile } from '@/lib/task-files';
+import { requestJson } from '@/lib/api-base';
 import { ApiError } from '@/lib/api-error';
 import type { BoardTask } from '@/hooks/use-task-board';
-
-interface TaskFile {
-  artifactId?: string;
-  name: string;
-  kind?: string;
-  version: string;
-  sensitive?: boolean;
-}
-
-function fileUrl(task: BoardTask, file?: TaskFile, text = false) {
-  const params = new URLSearchParams();
-  if (task.teamId) params.set('team', task.teamId);
-  if (file) {
-    params.set(file.artifactId ? 'artifactId' : 'name', file.artifactId || file.name);
-    if (file.version) params.set('version', file.version);
-    if (text) params.set('view', 'text');
-  }
-  const query = params.toString();
-  return apiUrl(`/api/agentteams/tasks/${encodeURIComponent(task.runId)}/files${query ? `?${query}` : ''}`);
-}
 
 const SQL_WORD = /\b(ALTER|TABLE|ADD|CONSTRAINT|UNIQUE|CREATE|INDEX|ON|SELECT|FROM|WHERE|INSERT|INTO|VALUES|UPDATE|SET|DELETE|JOIN|REFERENCES|DEFAULT|NOT|NULL|PRIMARY|KEY)\b/gi;
 

@@ -69,8 +69,8 @@ describe('ArtifactsSection（9/14 UX 对齐插件）', () => {
         `/api/agentteams/projects/${encodeURIComponent(pid)}/tasks/${encodeURIComponent(tid)}/artifact${path ? `?path=${encodeURIComponent(path)}` : ''}`,
     );
     mocks.listTeams.mockResolvedValue([]);
-    mocks.fetch.mockImplementation((_url: string) =>
-      Promise.resolve({
+    mocks.fetch.mockImplementation((url: string) =>
+      url === '/api/agentteams/tasks/' ? Promise.resolve(Response.json({ tasks: [] })) : Promise.resolve({
         ok: true,
         status: 200,
         headers: { get: () => 'text/markdown' },
@@ -104,7 +104,7 @@ describe('ArtifactsSection（9/14 UX 对齐插件）', () => {
     render(<ArtifactsSection />);
     fireEvent.click((await screen.findAllByTitle('report.pdf'))[0]);
     expect(await screen.findByRole('dialog')).toHaveTextContent('分页预览 report.pdf');
-    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(mocks.fetch.mock.calls.map(([url]) => url)).toEqual(['/api/agentteams/tasks/']);
   });
 
   it('⑤ 类型分类节点带计数，点击按 kind 过滤（自动预取后计数 = 全部项目）', async () => {
@@ -155,7 +155,7 @@ describe('ArtifactsSection（9/14 UX 对齐插件）', () => {
     fireEvent.click(await screen.findByText('report.md'));
     await waitFor(() => {
       expect(mocks.fetch).toHaveBeenCalled();
-      const url = (mocks.fetch.mock.calls[0] as unknown[])[0] as string;
+      const url = mocks.fetch.mock.calls.find(([path]) => path.includes('/artifact?'))?.[0];
       expect(url).toBe(
         '/api/agentteams/projects/proj-20260914-bbb/tasks/t1/artifact?path=docs%2Freport.md',
       );
@@ -194,6 +194,80 @@ describe('ArtifactsSection（9/14 UX 对齐插件）', () => {
       expect(rootBtns.length).toBeGreaterThanOrEqual(1);
       expect(rootBtns.some((b) => b.hasAttribute('disabled'))).toBe(true);
     });
+  });
+
+  it('shows versioned task outputs without a project and keeps input files private', async () => {
+    mocks.listProjects.mockResolvedValue({ projects: [], total: 0 });
+    const common = { team_id: 'dev-team2', main_task_id: 'main', status: 'completed' };
+    mocks.fetch.mockImplementation(async (url: string) => {
+      if (url.endsWith('/tasks/')) return Response.json({ tasks: [
+        { ...common, task_id: 'child', title: '开发' },
+        { ...common, task_id: 'main', title: '字体修改' },
+      ] });
+      if (url.includes('artifactId=')) return new Response('# patch report');
+      if (url.includes('/main/')) return Response.json({ taskId: 'main', files: null });
+      return Response.json({ taskId: 'child', files: [
+        { name: 'report.md', artifactId: 'a/b', version: 'v1', kind: 'output' },
+        { name: 'test.mjs', artifactId: 'test', version: 'v1', kind: 'intermediate' },
+        { name: 'spec.md', kind: 'input' },
+      ] });
+    });
+    render(<ArtifactsSection />);
+    expect(await screen.findByTitle('字体修改')).toBeInTheDocument();
+    expect(screen.getByTitle('test.mjs')).toBeInTheDocument();
+    expect(screen.queryByTitle('spec.md')).not.toBeInTheDocument();
+    expect(mocks.getProjectWorkflow).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTitle('report.md'));
+    await waitFor(() => expect(screen.getByTestId('md')).toHaveTextContent('patch report'));
+    expect(mocks.fetch.mock.calls.map(([url]) => url)).toContain(
+      '/api/agentteams/tasks/child/files/?team=dev-team2&artifactId=a%2Fb&version=v1',
+    );
+  });
+
+  it('opens the complete main task tree without querying a synthetic project ID', async () => {
+    mocks.listProjects.mockResolvedValue({ projects: [], total: 0 });
+    const common = { team_id: 'dev-team2', main_task_id: 'main', status: 'completed' };
+    mocks.fetch.mockImplementation(async (url: string) => {
+      if (url.endsWith('/tasks/')) return Response.json({ tasks: [
+        { ...common, task_id: 'main', title: '将平台默认字体修改为 Consolas' },
+        { ...common, task_id: 'a', title: 'analysis', assigned_to: 'dev-team2-reviewer' },
+        { ...common, task_id: 'b', title: 'development', assigned_to: 'dev-team2-developer' },
+        { ...common, task_id: 'c', title: 'ready_for_review', status: 'planned' },
+      ] });
+      const taskId = url.split('/tasks/')[1].split('/')[0];
+      const files = ['a', 'b'].includes(taskId) ? [{ name: taskId + '.md', version: '1' }] : [];
+      return Response.json({ taskId, files });
+    });
+    render(<ArtifactsSection />);
+    const title = await screen.findByTitle('将平台默认字体修改为 Consolas');
+    fireEvent.click(title);
+    expect(mocks.getProjectWorkflow).not.toHaveBeenCalled();
+    expect(screen.getByText('dev-team2-developer')).toBeInTheDocument();
+    expect(screen.getByText('ready_for_review')).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle('a'));
+    expect(screen.getByTitle('a.md')).toBeInTheDocument();
+    expect(screen.queryByTitle('b.md')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: title.textContent! }));
+    expect(screen.getByTitle('b.md')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('折叠'));
+    fireEvent.click(screen.getByLabelText('展开'));
+    expect(mocks.getProjectWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('keeps sibling outputs on partial failure and requires confirmation for sensitive previews', async () => {
+    mocks.listProjects.mockResolvedValue({ projects: [], total: 0 });
+    mocks.fetch.mockImplementation(async (url: string) => {
+      if (url.endsWith('/tasks/')) return Response.json({ tasks: ['main', 'child'].map(task_id => ({
+        task_id, main_task_id: 'main', team_id: 'team', title: 'demo',
+      })) });
+      if (url.includes('/main/')) return new Response(null, { status: 503 });
+      return Response.json({ taskId: 'child', files: [{ name: 'private.md', version: '2', sensitive: true }] });
+    });
+    render(<ArtifactsSection />);
+    expect(await screen.findByText(/1 个任务的产物加载失败/)).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle('private.md'));
+    expect(await screen.findByRole('button', { name: '确认查看' })).toBeInTheDocument();
+    expect(mocks.fetch.mock.calls.some(([url]) => url.includes('name=private'))).toBe(false);
   });
 
   it('④ 预览框加宽：DialogContent 带 sm:max-w-5xl', async () => {
