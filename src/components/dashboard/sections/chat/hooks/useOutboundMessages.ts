@@ -176,9 +176,10 @@ export function buildOutboundRequest(roomId: string, params: OutboundMessagePara
   const recipient = implicitRecipientId ? null : getReplyRecipient(replyTo);
   let body = content;
   let formattedBody = options?.html ? content : undefined;
-  if (activeMentions.length) {
+  const picked = activeMentions.filter(mention => !mention.inferred);
+  if (picked.length) {
     formattedBody ??= content;
-    for (const mention of activeMentions) {
+    for (const mention of picked) {
       formattedBody = formattedBody.replaceAll(mention.placeholder, () => mentionLink(mention.userId, mention.displayName));
     }
   }

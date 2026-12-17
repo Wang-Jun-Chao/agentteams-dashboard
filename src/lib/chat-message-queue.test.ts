@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { chatQueueKey, sendQueuedMessage, useChatMessageQueue } from './chat-message-queue';
 import type { DirectExecution } from './direct-execution';
 
@@ -8,6 +8,15 @@ const execution: DirectExecution = { agentId: scope.agentId, runId: '$run', stat
 const enqueue = (body: string) => useChatMessageQueue.getState().enqueue(scope, { roomId: scope.roomId, body });
 const messages = () => useChatMessageQueue.getState().queues[key]?.messages ?? [];
 beforeEach(() => useChatMessageQueue.setState({ queues: {} }));
+afterEach(() => { vi.unstubAllGlobals(); });
+
+it('assigns distinct queue IDs when the browser has no randomUUID on HTTP', () => {
+  vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
+  const first = enqueue('first');
+  const second = enqueue('second');
+  expect(first).not.toEqual(second);
+  expect(messages().map(message => message.id)).toEqual([first, second]);
+});
 
 it('releases exactly one FIFO input per completed run, including before the next run starts', async () => {
   const first = enqueue('first'); enqueue('second'); enqueue('third');

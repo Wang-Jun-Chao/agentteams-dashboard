@@ -22,6 +22,7 @@ import { DraftAttachmentCard, type DraftAttachment } from './draft-attachment';
 
 /** A single @mention that was inserted into the input */
 export interface MentionEntry {
+  inferred?: boolean;   // Route plain text without rewriting it as HTML.
   userId: string;       // e.g. @worker:matrix.server
   displayName: string;  // e.g. worker
   placeholder: string;  // e.g. @worker  (what appears in the textarea)

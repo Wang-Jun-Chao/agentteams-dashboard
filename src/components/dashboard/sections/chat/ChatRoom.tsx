@@ -55,6 +55,7 @@ import { withFileReferences, type FileRef } from '@/lib/file-refs';
 import { parseOutboundCommand } from './composer-commands';
 import { useCopyToClipboard } from '@/lib/use-copy-to-clipboard';
 import { buildConfirmationReply, type ConfirmationAnswerField } from './confirmation-reply';
+import { teamMentions } from './team-mentions';
 import { AgentThinkingIndicator, TypingIndicator } from './typing-indicator';
 import { AgentActivityTrack } from './agent-activity-track';
 import { RoomSearchBar } from './room-search-bar';
@@ -613,6 +614,9 @@ export function ChatRoom({
     const parsed = image ? null : parseOutboundCommand(trimmed);
     if (parsed) trimmed = parsed.body;
     const msgtype = parsed?.msgtype;
+    if (team?.teamRoomID === roomId && !_options?.html) {
+      mentions = teamMentions(typed, mentions, roomMembers, workerMatrixUserIds);
+    }
     const addressed = agentRole === 'leader' && !leaderDM && !mentions?.length && !getReplyRecipient(replyTo)
       ? buildConfirmationReply(trimmed, workerMatrixUserIds?.[0], workerMatrixUserIds)
       : { content: trimmed, mentions };
@@ -654,7 +658,7 @@ export function ChatRoom({
     clearDraft();
     setMentions([]);
     setReplyTo(null);
-  }, [onSendMessage, roomId, isLoggedIn, homeserver, userId, sendOutbound, stopTyping, replyTo, clearDraft, membershipDenied, agentRole, leaderDM, implicitRecipientId, workerMatrixUserIds, directExecution, directMediaControl, canSend, groupExecutions, singleExecutionRoom]);
+  }, [onSendMessage, roomId, isLoggedIn, homeserver, userId, sendOutbound, stopTyping, replyTo, clearDraft, membershipDenied, agentRole, leaderDM, implicitRecipientId, workerMatrixUserIds, directExecution, directMediaControl, canSend, groupExecutions, singleExecutionRoom, roomMembers, team?.teamRoomID]);
 
   const attachFiles = (files: File[]) => {
     if (!canSend || !isLoggedIn || membershipDenied || editSession) return;
