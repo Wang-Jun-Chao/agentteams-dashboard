@@ -6,11 +6,14 @@
  * (zustand persist envelope: {"state":{...},"version":N}).
  */
 
+import { FONT_FAMILY_STACKS } from './types';
+
 export function buildThemeInitScript(storageKey: string): string {
   // Written as a compact IIFE; keep it dependency-free and ES5-ish so it
   // runs before any framework code.
   return `(function(){try{
 var KEY=${JSON.stringify(storageKey)};
+var FONTS=${JSON.stringify(FONT_FAMILY_STACKS)};
 var raw=window.localStorage.getItem(KEY);
 var themeId='light';
 var customs=[];
@@ -35,9 +38,7 @@ for(var k in vars){if(k.indexOf('--')===0)root.style.setProperty(k,vars[k]);}
 if(typeof theme.radius==='number')root.style.setProperty('--radius',theme.radius+'rem');
 if(typeof theme.fontSize==='number')root.style.fontSize=theme.fontSize+'px';
 if(typeof theme.spacing==='number')root.style.setProperty('--spacing',theme.spacing+'rem');
-if(theme.fontFamily==='system')root.style.setProperty('font-family','ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif');
-else if(theme.fontFamily==='serif')root.style.setProperty('font-family','ui-serif, Georgia, Cambria, "Times New Roman", Times, serif');
-else if(theme.fontFamily==='mono')root.style.setProperty('font-family','ui-monospace, "Cascadia Code", "Source Code Pro", Menlo, monospace');
+if(theme.fontFamily&&Object.prototype.hasOwnProperty.call(FONTS,theme.fontFamily))root.style.setProperty('font-family',FONTS[theme.fontFamily]);
 }
 }catch(e){}})();`;
 }

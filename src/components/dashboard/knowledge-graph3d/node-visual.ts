@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import SpriteText from 'three-spritetext';
+import { CONSOLAS_FONT_STACK } from '@/lib/theme/types';
 import type { G3DPalette } from './palette';
 import { PICK_RADIUS_MIN, nodeRadius } from './camera';
 import type { G3DNodeInput, NodeVisual } from './types';
@@ -130,8 +131,7 @@ export function buildNodeVisual(
     label.borderColor = p.labelBorder;
     label.borderRadius = 1.1;
     label.borderWidth = root ? 0.14 : 0;
-    label.fontFace =
-      'Geist, Inter, ui-sans-serif, system-ui, sans-serif';
+    label.fontFace = CONSOLAS_FONT_STACK;
     label.fontSize = 76;
     label.fontWeight = root ? '650' : '560';
     label.padding = root ? [1.05, 0.68] : [0.32, 0.1];
