@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildThemeInitScript } from './init-script';
-import { THEME_STORAGE_KEY } from './types';
+import { FONT_FAMILY_STACKS, THEME_STORAGE_KEY } from './types';
 
 /**
  * The init script runs before React hydration; executing it here against the
@@ -117,6 +117,29 @@ describe('buildThemeInitScript', () => {
     expect(root.classList.contains('dark')).toBe(true);
     expect(root.style.colorScheme).toBe('dark');
   });
+
+  it.each(Object.entries(FONT_FAMILY_STACKS))(
+    'pre-paints the %s font stack without a flash',
+    (fontFamily, expectedStack) => {
+      runScript(
+        JSON.stringify({
+          state: {
+            themeId: 'brand',
+            customThemes: [
+              {
+                id: 'brand',
+                name: 'Brand',
+                base: 'light',
+                fontFamily,
+              },
+            ],
+          },
+          version: 0,
+        })
+      );
+      expect(document.documentElement.style.getPropertyValue('font-family')).toBe(expectedStack);
+    }
+  );
 
   it('pre-paints a base:"light" custom theme without the dark class (f6-2)', () => {
     runScript(

@@ -82,8 +82,10 @@ Rendered in semantic groups (Core, Surface, Secondary, Forms & Border, Sidebar, 
 | Corner radius | slider | 0–1.5 rem | `--radius` |
 | Font size | slider | 13–20 px | root font size |
 | Spacing base | slider | 0.2–0.35 rem | `--spacing` |
-| Font family | select | Geist / system / serif / monospace | `font-family` on root |
+| Font family | select | Consolas (default) / Geist / system / serif / monospace | `font-family` on root |
 | Base mode | select | light / dark | `.dark` class |
+
+The default stack starts with Consolas and falls back to cross-platform monospace fonts before Chinese system fonts, with `monospace` last. Code and ID regions keep the separate `--font-mono` token.
 
 > 30+ adjustable parameters, well beyond the "at least 8" acceptance requirement.
 

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { applyTheme, clearTheme, getAppliedVariables } from './apply';
 import { BUILTIN_THEMES } from './themes';
+import { CONSOLAS_FONT_STACK, FONT_FAMILY_STACKS } from './types';
 import type { ThemeDefinition } from './types';
 
 describe('applyTheme', () => {
@@ -101,6 +102,19 @@ describe('applyTheme', () => {
     );
 
     // Switching to a built-in theme must remove the font override.
+    const light = BUILTIN_THEMES.find((t) => t.id === 'light')!;
+    applyTheme(light);
+    expect(root.style.getPropertyValue('font-family')).toBe('');
+  });
+
+  it('applies Consolas as the default preset and keeps Geist for legacy themes', () => {
+    applyTheme({ id: 'consolas', name: 'Consolas', base: 'light', fontFamily: 'consolas' });
+    const root = document.documentElement;
+    expect(root.style.getPropertyValue('font-family')).toBe(CONSOLAS_FONT_STACK);
+
+    applyTheme({ id: 'legacy-geist', name: 'Legacy Geist', base: 'light', fontFamily: 'geist' });
+    expect(root.style.getPropertyValue('font-family')).toBe(FONT_FAMILY_STACKS.geist);
+
     const light = BUILTIN_THEMES.find((t) => t.id === 'light')!;
     applyTheme(light);
     expect(root.style.getPropertyValue('font-family')).toBe('');

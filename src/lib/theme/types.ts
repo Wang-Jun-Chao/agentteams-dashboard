@@ -16,7 +16,11 @@
 export type ThemeBase = 'light' | 'dark';
 
 /** Font family preset to apply to the root element. */
-export type ThemeFontFamily = 'geist' | 'system' | 'serif' | 'mono';
+export type ThemeFontFamily = 'consolas' | 'geist' | 'system' | 'serif' | 'mono';
+
+/** Default UI font stack: Consolas first, cross-platform monospace fallbacks, then CJK fonts. */
+export const CONSOLAS_FONT_STACK =
+  'Consolas, "Cascadia Mono", ui-monospace, Menlo, Monaco, "Liberation Mono", "DejaVu Sans Mono", "Noto Sans Mono", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", monospace';
 
 /** Animation speed preset for UI transitions. */
 export type ThemeAnimationSpeed = 'none' | 'slow' | 'normal' | 'fast';
@@ -32,6 +36,7 @@ export type ThemeGradientDirection =
 
 /** Font stack strings for each preset. */
 export const FONT_FAMILY_STACKS: Record<ThemeFontFamily, string> = {
+  consolas: CONSOLAS_FONT_STACK,
   geist: 'var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif',
   system: 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
   serif: 'ui-serif, Georgia, Cambria, "Times New Roman", Times, serif',
@@ -39,7 +44,8 @@ export const FONT_FAMILY_STACKS: Record<ThemeFontFamily, string> = {
 };
 
 export const FONT_FAMILY_LABELS: Record<ThemeFontFamily, string> = {
-  geist: 'Geist（默认）',
+  consolas: 'Consolas（默认）',
+  geist: 'Geist',
   system: '系统字',
   serif: '衬线体',
   mono: '等宽体',
