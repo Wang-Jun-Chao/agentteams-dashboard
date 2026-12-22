@@ -199,6 +199,7 @@ export function ThemeTab() {
       id,
       name: '我的主题',
       base,
+      fontFamily: 'consolas',
       variables: { ...(base === 'dark' ? DARK_PRESET : LIGHT_PRESET) },
       radius: 0.625,
       fontSize: 16,
@@ -712,7 +713,7 @@ function ThemeEditor({
         <div className="space-y-1">
           <Label className="text-xs text-muted-foreground">字体风格</Label>
           <Select
-            value={theme.fontFamily}
+            value={theme.fontFamily ?? 'consolas'}
             onValueChange={(value) => onChange({ ...theme, fontFamily: value as ThemeFontFamily })}
           >
             <SelectTrigger>
