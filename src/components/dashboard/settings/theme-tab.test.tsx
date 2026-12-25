@@ -61,6 +61,16 @@ describe('ThemeTab (settings → 外观)', () => {
     expect(toast.success).toHaveBeenCalled();
   });
 
+  it('defaults new custom themes to the Consolas font preset', async () => {
+    renderTab();
+    fireEvent.click(screen.getByText('新建'));
+    await waitFor(() => {
+      expect(useThemeStore.getState().customThemes).toHaveLength(1);
+    });
+    expect(useThemeStore.getState().customThemes[0].fontFamily).toBe('consolas');
+    expect(screen.getByText('Consolas（默认）')).toBeInTheDocument();
+  });
+
   it('exposes at least 8 editable visual parameters in the editor', async () => {
     renderTab();
     fireEvent.click(screen.getByText('新建'));
